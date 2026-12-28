@@ -1,6 +1,7 @@
 import { Camera } from './camera.js';
 import { FogGlass } from './fog.js';
 import { Stroke } from './stroke.js';
+import { Drips } from './drips.js';
 import { View } from './view.js';
 import { Tracker } from './tracker.js';
 import { HandTracker } from './gestures.js';
@@ -17,6 +18,8 @@ const video = $('video'), scene = $('scene');
 const camera = new Camera(video);
 const view = new View();
 const fog = new FogGlass($('fog'));
+const drips = new Drips({ skim: (x, y, r) => fog.skim(x, y, r), stamp: (x, y, r) => fog.stamp(x, y, r), still: calm });
+fog.drawWater = (ctx, scale, blurred) => drips.draw(ctx, scale, blurred, view.width, view.height);
 const overlay = new Overlay($('overlay'));
 const hands = new HandTracker();
 const tracker = new Tracker({ delegate: params.get('delegate')?.toUpperCase() === 'CPU' ? 'CPU' : 'GPU' });
@@ -31,8 +34,14 @@ const state = {
   breatheHeld: false,
 };
 
-const newStroke = () => new Stroke((x, y, r) => fog.stamp(x, y, r));
-const newPlume = () => new Plume((x, y, r, a) => fog.breathe(x, y, r, a));
+const dryStroke = () => new Stroke((x, y, r) => fog.stamp(x, y, r));
+function newStroke() {
+  const finger = drips.finger();
+  return new Stroke((x, y, r) => { fog.stamp(x, y, r); finger.wipe(x, y, r); }, finger.lift);
+}
+const newPlume = () => new Plume((x, y, r, a) => { fog.breathe(x, y, r, a); drips.feed(x, y, r, a); });
+function refog() { fog.fill(); drips.clear(); }
+function evaporate(ms) { fog.evaporate(ms); drips.dry(ms); }
 const largestPlume = () => Math.min(view.width, view.height) * 0.62;
 
 // ---- hints -------------------------------------------------------------------
@@ -205,6 +214,7 @@ function loop(now) {
     fog.reflect(scene, scene.width, scene.height, false);
     sceneShown = true;
   }
+  if (drips.step(dt)) fog.dirty = true;
   fog.render(now);
   overlay.render({ pointers: [...state.pointers.values()], hands: state.hands, face: state.face, mouth: state.mouth, view, brush: state.brush });
   watchSpeed(dt);
@@ -229,6 +239,7 @@ function layout() {
   const w = innerWidth, h = innerHeight, dpr = devicePixelRatio || 1;
   view.setSize(w, h);
   fog.resize(w, h, dpr);
+  drips.resize(w, h);
   overlay.resize(w, h, dpr);
 }
 let resizing;
@@ -273,7 +284,7 @@ async function start() {
   finishTitle();
   view.setVideo(video.videoWidth, video.videoHeight);
   setMode('mirror');
-  fog.evaporate(calm ? 1 : 2200);
+  evaporate(calm ? 1 : 2200);
   $('status-camera').textContent = `${video.videoWidth} × ${video.videoHeight}`;
   startTracking();
   await startMicrophone();
@@ -310,7 +321,7 @@ async function startTracking() {
 function startWithoutCamera() {
   finishTitle();
   setMode('scene');
-  fog.evaporate(calm ? 1 : 1600);
+  evaporate(calm ? 1 : 1600);
   hint(coach());
 }
 
@@ -321,7 +332,7 @@ camera.onended = () => {
   setHeld(false); hint('');
   paintScene(scene, innerWidth, innerHeight);
   setMode('intro');
-  fog.fill();
+  refog();
   problem('The camera was disconnected. Reconnect it, then start again.');
 };
 
@@ -353,8 +364,9 @@ function slider(id, format, apply) {
 const stepBrush = slider('brush', (v) => `${v * 2} px`, (v) => { state.brush = v; });
 const stepIntensity = slider('intensity', (v) => `${v}%`, (v) => fog.setIntensity(v / 100));
 slider('sensitivity', (v) => `${v}%`, (v) => { mic.sensitivity = v / 100; });
+slider('drips', (v) => (Number(v) ? `${v}%` : 'Off'), (v) => drips.setAmount(v / 100));
 
-function clearGlass() { fog.evaporate(calm ? 1 : 450); }
+function clearGlass() { evaporate(calm ? 1 : 450); }
 
 function recalibrate() {
   if (state.mode !== 'mirror') return;
@@ -432,7 +444,7 @@ breathe.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter
 
 let controlsHidden = false;
 const KEYS = {
-  g: () => { fog.fill(); learned('breath'); },
+  g: () => { refog(); learned('breath'); },
   r: clearGlass, s: savePhoto, c: recalibrate,
   '[': () => stepBrush(-4), ']': () => stepBrush(4),
   '-': () => stepIntensity(-5), '=': () => stepIntensity(5), '+': () => stepIntensity(5),
@@ -482,7 +494,7 @@ setInterval(() => {
 paintScene(scene, innerWidth, innerHeight);
 layout();
 fog.fill();
-const finishTitle = writeTitle(titleStrokes(innerWidth, innerHeight), newStroke, calm);
+const finishTitle = writeTitle(titleStrokes(innerWidth, innerHeight), dryStroke, calm);
 requestAnimationFrame(loop);
 
-if (params.has('debug')) window.fogMirror = { camera, view, fog, tracker, hands, mic, overlay, state };
+if (params.has('debug')) window.fogMirror = { camera, view, fog, drips, tracker, hands, mic, overlay, state };

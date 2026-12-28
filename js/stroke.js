@@ -4,8 +4,9 @@
  * even spacing, so tracking at 30 Hz still leaves a smooth line.
  */
 export class Stroke {
-  constructor(stamp) {
+  constructor(stamp, lifted) {
     this.stamp = stamp; // (x, y, radius)
+    this.lifted = lifted; // called when a stroke ends
     this.last = null; this.mid = null; this.carry = 0;
   }
 
@@ -26,8 +27,10 @@ export class Stroke {
   }
 
   end(radius) {
-    if (this.last) this.#curve(this.mid, this.last, this.last, radius);
+    if (!this.last) return;
+    this.#curve(this.mid, this.last, this.last, radius);
     this.cancel();
+    this.lifted?.();
   }
 
   cancel() { this.last = this.mid = null; }

@@ -34,6 +34,7 @@ Microphone.
 | --- | --- | --- |
 | Fog the mirror | Blow towards the microphone | Hold **Breathe** or `B`; Shift-drag or right-drag to fog under the pointer; `G` fogs everything |
 | Draw | Pinch and move; part your fingers to stop | Drag (several fingers at once on touch screens) |
+| Water drips | Draw through fog; heavy drops run down | **Water drips** in Settings, from Off to 100% |
 | Clear | | `R` |
 | Save photo | | `S` |
 | Full screen | | `F` |
@@ -87,6 +88,7 @@ Keep the key file private and do not upload it with the site.
 | `js/camera.js`, `js/view.js` | Webcam, and mapping landmarks to the mirrored screen |
 | `js/fog.js` | Condensation: blurred reflection and opacity masks (Canvas 2D) |
 | `js/stroke.js` | Joins samples into smooth, evenly stamped curves |
+| `js/drips.js` | Water: beads under a line, running drops and their trails |
 | `js/tracker*.js` | MediaPipe hand and face landmarkers in a Web Worker |
 | `js/gestures.js` | Pinch detection, hysteresis, smoothing, two-hand identity |
 | `js/breath.js`, `js/plume.js` | Breath detection, and how a breath spreads |
@@ -94,6 +96,11 @@ Keep the key file private and do not upload it with the site.
 
 **Fog.** The live `<video>` is never covered by a copy of itself. A canvas on top
 holds only the fog, and wiping makes that canvas transparent.
+
+**Water.** Fog holds water, and each patch gives it up once. Wiping pushes it along
+and leaves beads under the line. Beads above a certain weight run down, clear a
+trail, and swallow the beads they meet. Breath adds water back. With reduced
+motion switched on, beads form but do not run.
 
 **Pinch.** The thumb-to-index gap is measured relative to the palm, so distance
 from the camera does not matter. Drawing starts below 0.30 and stops above 0.46,
@@ -117,5 +124,5 @@ npm test
 ```
 
 These cover pinch logic, stroke interpolation, coordinate mapping, breath
-detection on synthetic sounds, and plume growth. Add `?debug` to the address to
+detection on synthetic sounds, plume growth, and water drips. Add `?debug` to the address to
 inspect the running app as `fogMirror` in the console.

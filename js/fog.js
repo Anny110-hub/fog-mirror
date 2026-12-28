@@ -43,6 +43,7 @@ export class FogGlass {
     this.blank = true;
     this.hasReflection = false;
     this.fade = null;
+    this.drawWater = null; // (ctx, scale, blurred scene) paints beads over the fog
 
     // Reflection blur chain, small to large.
     this.blurA = canvas(1, 1); this.blurB = canvas(1, 1);
@@ -67,7 +68,7 @@ export class FogGlass {
 
     // Keep existing fog and drawings centred, scaled the way the video is.
     const old = this.density && {
-      density: this.density, gw: this.gridW, gh: this.gridH, wiped: this.wiped.canvas,
+      density: this.density, water: this.water, gw: this.gridW, gh: this.gridH, wiped: this.wiped.canvas,
       cw: this.element.width, ch: this.element.height,
     };
     this.cssWidth = cssWidth; this.cssHeight = cssHeight; this.scale = scale;
@@ -78,6 +79,7 @@ export class FogGlass {
     this.gridW = GRID_W;
     this.gridH = Math.max(8, Math.round((GRID_W * h) / w));
     this.density = new Float32Array(this.gridW * this.gridH);
+    this.water = new Float32Array(this.gridW * this.gridH); // share of the fog's water not yet wiped up
     this.heal = new Float32Array(this.gridW * this.gridH);
     this.healing = false;
     if (this.fade) this.fade.fresh = null;
@@ -114,6 +116,7 @@ export class FogGlass {
         const u = (((x + 0.5) / this.gridW) * w - (w - dw) / 2) / dw;
         const ox = clamp(Math.floor(u * old.gw), 0, old.gw - 1);
         this.density[y * this.gridW + x] = old.density[oy * old.gw + ox];
+        this.water[y * this.gridW + x] = old.water[oy * old.gw + ox];
       }
     }
   }
@@ -176,6 +179,7 @@ export class FogGlass {
         const t = clamp((1 - d) / 0.75, 0, 1);
         const add = t * t * (3 - 2 * t) * amount;
         this.density[n] += (1 - this.density[n]) * add;
+        this.water[n] += (1 - this.water[n]) * add;
         this.heal[n] = 1 - (1 - this.heal[n]) * (1 - add);
         if (fresh) fresh[n] = 1 - (1 - fresh[n]) * (1 - add);
       }
@@ -189,6 +193,7 @@ export class FogGlass {
   fill() {
     this.fade = null;
     this.density.fill(1);
+    this.water.fill(1);
     this.wiped.clearRect(0, 0, this.wiped.canvas.width, this.wiped.canvas.height);
     this.heal.fill(0); this.healing = false;
     this.densityDirty = this.dirty = true;
@@ -198,6 +203,7 @@ export class FogGlass {
   clear() {
     this.fill();
     this.density.fill(0);
+    this.water.fill(0);
   }
 
   /**
@@ -235,6 +241,31 @@ export class FogGlass {
     const s = this.scale, r = radius * s;
     this.wiped.drawImage(this.brush, x * s - r, y * s - r, r * 2, r * 2);
     this.dirty = true;
+  }
+
+  /**
+   * Take the water out of the fog under one footprint. Returns the amount, as the
+   * area in square CSS pixels that full fog would cover. Each patch gives once.
+   */
+  skim(x, y, radius) {
+    const { gridW, gridH, water, density } = this;
+    const cell = this.cssWidth / gridW, cx = x / cell, cy = y / cell, r = radius / cell;
+    let sum = 0;
+    const take = (i, j, share) => {
+      if (i < 0 || j < 0 || i >= gridW || j >= gridH) return;
+      const n = j * gridW + i, taken = water[n] * share;
+      water[n] -= taken;
+      sum += taken * density[n];
+    };
+    if (r < 1) take(Math.floor(cx), Math.floor(cy), Math.min(1, Math.PI * r * r));
+    else {
+      for (let j = Math.floor(cy - r); j <= cy + r; j++) {
+        for (let i = Math.floor(cx - r); i <= cx + r; i++) {
+          if (Math.hypot(i + 0.5 - cx, j + 0.5 - cy) <= r) take(i, j, 1);
+        }
+      }
+    }
+    return sum * cell * cell;
   }
 
   /** Fraction of fog left at a CSS-pixel position (for tests; slow). */
@@ -356,6 +387,7 @@ export class FogGlass {
     ctx.globalCompositeOperation = 'destination-out';
     ctx.drawImage(this.wiped.canvas, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
+    this.drawWater?.(ctx, this.scale, this.up1.canvas); // up1: blurred, without the haze
     this.dirty = false;
     return true;
   }
