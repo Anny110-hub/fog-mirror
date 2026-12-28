@@ -1,0 +1,12 @@
+{
+  "name": "fog-mirror",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A webcam mirror you can breathe on and draw in.",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/unit/*.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,488 @@
+import { Camera } from './camera.js';
+import { FogGlass } from './fog.js';
+import { Stroke } from './stroke.js';
+import { View } from './view.js';
+import { Tracker } from './tracker.js';
+import { HandTracker } from './gestures.js';
+import { Microphone } from './breath.js';
+import { Plume } from './plume.js';
+import { Overlay } from './overlay.js';
+import { paintScene, titleStrokes, writeTitle } from './intro.js';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const video = $('video'), scene = $('scene');
+const camera = new Camera(video);
+const view = new View();
+const fog = new FogGlass($('fog'));
+const overlay = new Overlay($('overlay'));
+const hands = new HandTracker();
+const tracker = new Tracker({ delegate: params.get('delegate')?.toUpperCase() === 'CPU' ? 'CPU' : 'GPU' });
+const mic = new Microphone();
+
+const state = {
+  mode: 'intro',        // intro | mirror (camera) | scene (no camera)
+  brush: 26,
+  pointers: new Map(),  // tracked hands: id -> latest gesture event
+  hands: [], face: null,
+  mouth: null,          // { x, y, width, time }
+  breatheHeld: false,
+};
+
+const newStroke = () => new Stroke((x, y, r) => fog.stamp(x, y, r));
+const newPlume = () => new Plume((x, y, r, a) => fog.breathe(x, y, r, a));
+const largestPlume = () => Math.min(view.width, view.height) * 0.62;
+
+// ---- hints -------------------------------------------------------------------
+
+let hintTimer;
+function hint(text, ms = 0) {
+  clearTimeout(hintTimer);
+  if (text) $('hint').textContent = text;
+  $('hint').classList.toggle('on', Boolean(text));
+  if (text && ms) hintTimer = setTimeout(() => hint(coach()), ms);
+}
+
+// First-run guidance: one line at a time, gone once each thing has been tried.
+const tried = { breath: false, draw: false };
+function coach() {
+  if (state.mode === 'intro') return '';
+  if (mic.detector?.calibrating) return 'Learning the background noise. Stay quiet for a moment.';
+  if (!tried.breath) {
+    return mic.active && state.mode === 'mirror' ? 'Blow gently towards your microphone' : 'Hold “Breathe”, or press B, to fog the mirror';
+  }
+  if (!tried.draw) return tracker.ready ? 'Pinch thumb and index finger to draw, or drag' : 'Drag to draw';
+  return '';
+}
+function learned(what) {
+  if (tried[what]) return;
+  tried[what] = true;
+  setTimeout(() => hint(coach()), 900);
+}
+
+// ---- drawing -----------------------------------------------------------------
+
+const handStrokes = new Map();
+function applyHand(event) {
+  const { id, x, y, phase } = event;
+  if (phase === 'start') {
+    const stroke = newStroke();
+    handStrokes.set(id, stroke);
+    stroke.begin(x, y, state.brush);
+    learned('draw');
+  } else if (phase === 'move') {
+    handStrokes.get(id)?.move(x, y, state.brush);
+  } else if (phase === 'end') {
+    handStrokes.get(id)?.end(state.brush);
+    handStrokes.delete(id);
+  }
+}
+
+tracker.onresult = (result) => {
+  if (!camera.active || document.hidden) return;
+  const time = performance.now();
+  state.hands = result.hands;
+  const events = hands.update(result.hands, {
+    time,
+    aspect: view.videoWidth / view.videoHeight,
+    toScreen: (p) => view.toScreen(p),
+    reach: Math.max(view.width, view.height) * 0.35,
+  });
+  events.forEach(applyHand);
+  state.pointers = new Map(events.filter((e) => hands.tracks.some((t) => t.id === e.id)).map((e) => [e.id, e]));
+
+  if (result.face !== undefined) {
+    state.face = result.face;
+    if (result.face) {
+      const at = (i) => view.toScreen(result.face[i]);
+      const span = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+      const upper = at(13), lower = at(14);
+      state.mouth = {
+        x: (upper.x + lower.x) / 2, y: (upper.y + lower.y) / 2, time,
+        // Lips narrow when blowing, so also go by the height of the face.
+        width: Math.max(span(at(61), at(291)), span(at(10), at(152)) * 0.28),
+      };
+    }
+  }
+};
+tracker.onerror = (error) => {
+  $('status-tracking').textContent = 'Unavailable';
+  console.error('Tracking stopped:', error);
+  hint('Hand tracking stopped. You can still draw by dragging.', 6000);
+};
+
+function endHandStrokes() {
+  hands.reset().forEach(applyHand);
+  state.pointers = new Map(); state.hands = []; state.face = null;
+}
+
+// Mouse, pen and touch. Several fingers can draw at once.
+const glass = $('fog');
+const drags = new Map();
+glass.addEventListener('contextmenu', (e) => e.preventDefault());
+glass.addEventListener('pointerdown', (e) => {
+  if (e.button === 1) return;
+  toggleSettings(false);
+  try { glass.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+  if (e.shiftKey || e.button === 2) {
+    drags.set(e.pointerId, { plume: newPlume(), x: e.clientX, y: e.clientY });
+  } else {
+    const stroke = newStroke();
+    drags.set(e.pointerId, { stroke });
+    stroke.begin(e.clientX, e.clientY, state.brush);
+    if (state.mode !== 'intro') learned('draw');
+  }
+});
+glass.addEventListener('pointermove', (e) => {
+  const drag = drags.get(e.pointerId);
+  if (!drag) return;
+  if (drag.plume) { drag.x = e.clientX; drag.y = e.clientY; return; }
+  const samples = e.getCoalescedEvents?.() ?? [];
+  for (const s of samples.length ? samples : [e]) drag.stroke.move(s.clientX, s.clientY, state.brush);
+});
+const endDrag = (e) => { drags.get(e.pointerId)?.stroke?.end(state.brush); drags.delete(e.pointerId); };
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) glass.addEventListener(type, endDrag);
+
+// ---- breath ------------------------------------------------------------------
+
+const voicePlume = newPlume(), heldPlume = newPlume();
+function breathPosition(now) {
+  // A blowing face may be missed for a moment; the last position still holds.
+  if (state.mouth && now - state.mouth.time < 4000) return state.mouth;
+  return { x: view.width / 2, y: view.height * 0.55, width: Math.min(view.width, view.height) * 0.1 };
+}
+
+let wasCalibrating = false;
+function stepBreath(now, dt) {
+  const detector = mic.poll(now);
+  const at = breathPosition(now);
+  const heard = detector && !detector.calibrating ? detector.strength : 0;
+  voicePlume.step(dt, heard, at.x, at.y, at.width, largestPlume());
+  heldPlume.step(dt, state.breatheHeld ? 0.75 : 0, at.x, at.y, at.width, largestPlume());
+  for (const drag of drags.values()) {
+    drag.plume?.step(dt, 0.8, drag.x, drag.y, Math.max(30, state.brush * 1.6), Math.max(110, state.brush * 4));
+  }
+  if (detector?.active || state.breatheHeld) learned('breath');
+  tracker.faceEvery = detector?.active ? 2 : 3;
+
+  if (wasCalibrating !== Boolean(detector?.calibrating)) {
+    wasCalibrating = Boolean(detector?.calibrating);
+    hint(coach());
+  }
+  const level = !detector ? 0 : detector.calibrating ? detector.calibrationProgress : Math.min(1, detector.level / (detector.threshold * 2));
+  if (Math.abs(level - (stepBreath.shown ?? 0)) > 0.01) {
+    stepBreath.shown = level;
+    $('meter').style.transform = `scaleX(${level.toFixed(3)})`;
+  }
+}
+
+function setHeld(on) {
+  state.breatheHeld = on;
+  $('breathe').classList.toggle('on', on);
+}
+
+// ---- frame loop ----------------------------------------------------------------
+
+let lastTime = performance.now(), lastFrame = -1, sceneShown = false;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = now - lastTime;
+  lastTime = now;
+
+  if (state.mode !== 'intro') stepBreath(now, dt);
+  if (state.mode === 'mirror') {
+    if (camera.frame !== lastFrame && camera.active) {
+      lastFrame = camera.frame;
+      if (video.videoWidth !== view.videoWidth || video.videoHeight !== view.videoHeight) {
+        view.setVideo(video.videoWidth, video.videoHeight); // e.g. a phone was rotated
+      }
+      fog.reflect(video, video.videoWidth, video.videoHeight, true);
+      tracker.submit(video, now);
+    }
+  } else if (!sceneShown || !fog.hasReflection) {
+    fog.reflect(scene, scene.width, scene.height, false);
+    sceneShown = true;
+  }
+  fog.render(now);
+  overlay.render({ pointers: [...state.pointers.values()], hands: state.hands, face: state.face, mouth: state.mouth, view, brush: state.brush });
+  watchSpeed(dt);
+}
+
+// If frames run late for a while, draw the fog at a lower resolution. The live
+// video underneath is unaffected.
+const pace = { sum: 0, count: 0 };
+function watchSpeed(dt) {
+  if (document.hidden || dt > 250 || fog.blank) return;
+  pace.sum += dt; pace.count++;
+  if (pace.count < 120) return;
+  const average = pace.sum / pace.count;
+  pace.sum = pace.count = 0;
+  if (average > 26 && fog.maxPixels > 500_000) {
+    fog.maxPixels *= 0.6;
+    layout();
+  }
+}
+
+function layout() {
+  const w = innerWidth, h = innerHeight, dpr = devicePixelRatio || 1;
+  view.setSize(w, h);
+  fog.resize(w, h, dpr);
+  overlay.resize(w, h, dpr);
+}
+let resizing;
+addEventListener('resize', () => {
+  cancelAnimationFrame(resizing);
+  resizing = requestAnimationFrame(() => { layout(); if (state.mode !== 'mirror') { paintScene(scene, innerWidth, innerHeight); sceneShown = false; } });
+});
+
+// ---- starting and stopping -------------------------------------------------------
+
+function setMode(mode) {
+  state.mode = mode;
+  document.body.dataset.mode = mode;
+  video.hidden = mode !== 'mirror';
+  scene.hidden = mode === 'mirror';
+  sceneShown = false;
+  fog.hasReflection = false;
+  wake();
+}
+
+function problem(text) {
+  $('problem').hidden = !text;
+  $('problem').textContent = text ?? '';
+}
+
+async function start() {
+  const button = $('start');
+  button.disabled = true;
+  button.textContent = 'Starting camera…';
+  problem();
+  try {
+    video.hidden = false; // Safari will not play a hidden video
+    await camera.start();
+  } catch (error) {
+    video.hidden = state.mode !== 'mirror';
+    problem(error.message);
+    return;
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Start mirror';
+  }
+  finishTitle();
+  view.setVideo(video.videoWidth, video.videoHeight);
+  setMode('mirror');
+  fog.evaporate(calm ? 1 : 2200);
+  $('status-camera').textContent = `${video.videoWidth} × ${video.videoHeight}`;
+  startTracking();
+  await startMicrophone();
+}
+
+async function startMicrophone() {
+  $('status-breath').textContent = 'Starting';
+  try {
+    await mic.start();
+    $('calibrate').textContent = 'Recalibrate microphone';
+    hint(coach());
+  } catch (error) {
+    $('status-breath').textContent = error.message;
+    $('calibrate').textContent = 'Try the microphone again';
+    hint(`${error.message}. Hold “Breathe” to fog the mirror instead.`, 7000);
+  }
+}
+mic.onended = () => hint('The microphone was disconnected. Hold “Breathe” instead.', 6000);
+
+let trackingStarted = false;
+async function startTracking() {
+  if (trackingStarted) return;
+  trackingStarted = true;
+  $('status-tracking').textContent = 'Loading';
+  try {
+    await tracker.load();
+    if (tried.breath) hint(coach());
+  } catch (error) {
+    trackingStarted = false;
+    tracker.onerror(error);
+  }
+}
+
+function startWithoutCamera() {
+  finishTitle();
+  setMode('scene');
+  fog.evaporate(calm ? 1 : 1600);
+  hint(coach());
+}
+
+camera.onended = () => {
+  endHandStrokes();
+  mic.stop();
+  $('status-camera').textContent = $('status-breath').textContent = 'Off';
+  setHeld(false); hint('');
+  paintScene(scene, innerWidth, innerHeight);
+  setMode('intro');
+  fog.fill();
+  problem('The camera was disconnected. Reconnect it, then start again.');
+};
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+addEventListener('blur', release);
+function release() {
+  setHeld(false);
+  for (const drag of drags.values()) drag.stroke?.end(state.brush);
+  drags.clear();
+  if (document.hidden) endHandStrokes();
+}
+addEventListener('pagehide', () => { camera.stop(); mic.stop(); });
+addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
+// ---- controls ------------------------------------------------------------------
+
+function slider(id, format, apply) {
+  const input = $(id);
+  const update = () => {
+    const share = (input.value - input.min) / (input.max - input.min);
+    input.style.setProperty('--fill', `${share * 100}%`);
+    $(`${id}-value`).textContent = format(input.value);
+    apply(Number(input.value));
+  };
+  input.addEventListener('input', update);
+  update();
+  return (step) => { input.value = Number(input.value) + step; update(); };
+}
+const stepBrush = slider('brush', (v) => `${v * 2} px`, (v) => { state.brush = v; });
+const stepIntensity = slider('intensity', (v) => `${v}%`, (v) => fog.setIntensity(v / 100));
+slider('sensitivity', (v) => `${v}%`, (v) => { mic.sensitivity = v / 100; });
+
+function clearGlass() { fog.evaporate(calm ? 1 : 450); }
+
+function recalibrate() {
+  if (state.mode !== 'mirror') return;
+  if (mic.active) mic.calibrate(); else startMicrophone();
+}
+
+function savePhoto() {
+  const out = document.createElement('canvas');
+  const ctx = out.getContext('2d');
+  out.width = fog.element.width; out.height = fog.element.height;
+  const { width: w, height: h } = out;
+  if (state.mode === 'mirror') {
+    const c = view.cover, k = w / view.width;
+    ctx.save();
+    ctx.translate(w, 0); ctx.scale(-1, 1);
+    ctx.drawImage(video, c.x * k, c.y * k, c.w * k, c.h * k);
+    ctx.restore();
+  } else {
+    ctx.drawImage(scene, 0, 0, w, h);
+  }
+  ctx.drawImage(fog.element, 0, 0);
+  $('flash').classList.remove('on'); void $('flash').offsetWidth; $('flash').classList.add('on');
+  out.toBlob((blob) => {
+    if (!blob) return hint('The photo could not be saved. Try again.', 4000);
+    const now = new Date(), two = (n) => String(n).padStart(2, '0');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `fog-mirror-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    hint('Photo saved to your downloads', 2500);
+  }, 'image/png');
+}
+
+const root = document.documentElement;
+const enterFullscreen = root.requestFullscreen ?? root.webkitRequestFullscreen;
+$('fullscreen').hidden = !enterFullscreen;
+function toggleFullscreen() {
+  if (!enterFullscreen) return;
+  if (document.fullscreenElement ?? document.webkitFullscreenElement) (document.exitFullscreen ?? document.webkitExitFullscreen).call(document);
+  else Promise.resolve(enterFullscreen.call(root)).catch(() => hint('Full screen is not available here.', 3000));
+}
+function fullscreenChanged() {
+  const on = Boolean(document.fullscreenElement ?? document.webkitFullscreenElement);
+  $('fullscreen').querySelector('span').textContent = on ? 'Exit full screen' : 'Full screen';
+}
+document.addEventListener('fullscreenchange', fullscreenChanged);
+document.addEventListener('webkitfullscreenchange', fullscreenChanged);
+
+function toggleSettings(open = $('settings').hidden) {
+  $('settings').hidden = !open;
+  $('more').setAttribute('aria-expanded', String(open));
+}
+function showLandmarks(which, on) {
+  overlay[which === 'hands' ? 'showHands' : 'showFace'] = on;
+  $(`show-${which}`).checked = on;
+}
+
+$('start').addEventListener('click', start);
+$('without').addEventListener('click', startWithoutCamera);
+$('clear').addEventListener('click', clearGlass);
+$('photo').addEventListener('click', savePhoto);
+$('fullscreen').addEventListener('click', toggleFullscreen);
+$('more').addEventListener('click', () => toggleSettings());
+$('calibrate').addEventListener('click', recalibrate);
+$('show-hands').addEventListener('change', (e) => showLandmarks('hands', e.target.checked));
+$('show-face').addEventListener('change', (e) => showLandmarks('face', e.target.checked));
+
+const breathe = $('breathe');
+breathe.addEventListener('pointerdown', (e) => { if (e.button === 0) { try { breathe.setPointerCapture(e.pointerId); } catch { /* gone */ } setHeld(true); } });
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) breathe.addEventListener(type, () => setHeld(false));
+breathe.addEventListener('contextmenu', (e) => e.preventDefault());
+breathe.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setHeld(true); } });
+breathe.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') setHeld(false); });
+
+let controlsHidden = false;
+const KEYS = {
+  g: () => { fog.fill(); learned('breath'); },
+  r: clearGlass, s: savePhoto, c: recalibrate,
+  '[': () => stepBrush(-4), ']': () => stepBrush(4),
+  '-': () => stepIntensity(-5), '=': () => stepIntensity(5), '+': () => stepIntensity(5),
+  1: () => showLandmarks('hands', !overlay.showHands), 2: () => showLandmarks('face', !overlay.showFace),
+  h: () => { controlsHidden = !controlsHidden; if (controlsHidden) { toggleSettings(false); document.body.classList.add('idle'); } else wake(); },
+  '?': () => { controlsHidden = false; wake(); toggleSettings(); },
+  escape: () => toggleSettings(false),
+};
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (key === 'f') { if (!e.repeat) toggleFullscreen(); return; }
+  if (state.mode === 'intro') return;
+  if (key === 'b') { if (!e.repeat) setHeld(true); return; }
+  const action = KEYS[key];
+  if (!action || (e.repeat && !'[]-=+'.includes(key))) return;
+  e.preventDefault();
+  action();
+});
+addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'b') setHeld(false); });
+
+// Controls fade while nobody is using them, so the mirror is just a mirror.
+let idleTimer;
+function wake() {
+  clearTimeout(idleTimer);
+  if (controlsHidden) return;
+  document.body.classList.remove('idle');
+  idleTimer = setTimeout(() => {
+    const busy = state.mode === 'intro' || !$('settings').hidden || state.breatheHeld || $('controls').matches(':has(:focus-visible)');
+    if (busy) wake(); else document.body.classList.add('idle');
+  }, 4500);
+}
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) addEventListener(type, wake, { passive: true });
+
+setInterval(() => {
+  if ($('settings').hidden) return;
+  if (tracker.ready) {
+    const { ms, delegate, thread, count } = tracker.stats;
+    $('status-tracking').textContent = count ? `${ms.toFixed(0)} ms, ${delegate.split('/')[0]}${thread === 'main' ? ', main thread' : ''}` : 'Warming up';
+  }
+  const d = mic.detector;
+  if (d) $('status-breath').textContent = d.calibrating ? 'Calibrating' : d.active ? 'Blowing' : 'Listening';
+}, 250);
+
+// ---- go ------------------------------------------------------------------------
+
+paintScene(scene, innerWidth, innerHeight);
+layout();
+fog.fill();
+const finishTitle = writeTitle(titleStrokes(innerWidth, innerHeight), newStroke, calm);
+requestAnimationFrame(loop);
+
+if (params.has('debug')) window.fogMirror = { camera, view, fog, tracker, hands, mic, overlay, state };
