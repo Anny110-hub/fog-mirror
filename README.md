@@ -1,7 +1,7 @@
 # Fog Mirror
 
-A webcam mirror you can breathe on. Blow towards the microphone and fog spreads
-from your mouth; pinch thumb and index finger to wipe lines through it and see
+A webcam mirror you can breathe on. Make a blowing face and fog spreads from
+your mouth, with no microphone; pinch thumb and index finger to wipe lines through it and see
 the sharp live picture underneath.
 
 Plain HTML, CSS and JavaScript. No build step, no packages to install, no backend.
@@ -20,19 +20,18 @@ Or with Python 3:
 python3 -m http.server 8080 --bind 127.0.0.1
 ```
 
-Then open <http://localhost:8080>, press **Start mirror**, and allow the camera
-and microphone. Stay quiet for about two seconds while it learns the background
-noise. Opening `index.html` directly from Finder will not work: browsers only
+Then open <http://localhost:8080>, press **Start mirror**, and allow the camera.
+Keep your mouth relaxed for a second while it learns your face. The very first
+start can take several seconds longer before hands are followed. Opening `index.html` directly from Finder will not work: browsers only
 allow the camera on `https://` or `localhost`.
 
-If macOS blocks access, check System Settings > Privacy & Security > Camera and
-Microphone.
+If macOS blocks access, check System Settings > Privacy & Security > Camera.
 
 ## Use it
 
-| Action | Hands and breath | Mouse, touch, keyboard |
+| Action | Hands and face | Mouse, touch, keyboard |
 | --- | --- | --- |
-| Fog the mirror | Blow towards the microphone | Hold **Breathe** or `B`; Shift-drag or right-drag to fog under the pointer; `G` fogs everything |
+| Fog the mirror | Purse your lips and blow, or breathe out an open “haaa” | Hold **Breathe** or `B`; Shift-drag or right-drag to fog under the pointer; `G` fogs everything |
 | Draw | Pinch and move; part your fingers to stop | Drag (several fingers at once on touch screens) |
 | Water drips | Draw through fog; heavy drops run down | **Water drips** in Settings, from Off to 100% |
 | Clear | | `R` |
@@ -40,13 +39,13 @@ Microphone.
 | Full screen | | `F` |
 | Brush size | | `[` and `]` |
 | Fog intensity | | `-` and `=` |
-| Recalibrate microphone | | `C` |
+| Learn my face again | | `C` |
 | Hand / face landmarks | | `1` / `2` |
 | Hide controls / settings | | `H` / `?` |
 
-Controls fade after a few seconds; move the pointer to bring them back. If breath
-is missed or triggers too easily, change **Breath sensitivity** in Settings.
-Voice isolation (Control Center > Mic Mode) can filter out blowing: use Standard.
+Controls fade after a few seconds; move the pointer to bring them back. If blowing
+is missed or triggers too easily, change **Blow sensitivity** in Settings, or press
+`C` with a relaxed mouth.
 
 ## Put it online
 
@@ -71,7 +70,7 @@ Keep the key file private and do not upload it with the site.
 
 ## Privacy
 
-- Video and sound are processed in the browser's memory. There is no upload code
+- Video is processed in the browser's memory. There is no upload code
   and nothing is recorded or stored.
 - MediaPipe and its models are included in `vendor/`, not loaded from a CDN.
 - The Content Security Policy only allows connections back to the same site, so
@@ -89,9 +88,11 @@ Keep the key file private and do not upload it with the site.
 | `js/fog.js` | Condensation: blurred reflection and opacity masks (Canvas 2D) |
 | `js/stroke.js` | Joins samples into smooth, evenly stamped curves |
 | `js/drips.js` | Water: beads under a line, running drops and their trails |
-| `js/tracker*.js` | MediaPipe hand and face landmarkers in a Web Worker |
+| `js/tracker*.js` | MediaPipe hand and face landmarkers, each in its own Web Worker |
+| `js/hand-search.js` | When to look for a second hand |
 | `js/gestures.js` | Pinch detection, hysteresis, smoothing, two-hand identity |
-| `js/breath.js`, `js/plume.js` | Breath detection, and how a breath spreads |
+| `js/blow.js`, `js/plume.js` | Blowing seen from the face, and how a breath spreads |
+| `js/breath.js` | Earlier microphone detector; not used by the app |
 | `js/overlay.js`, `js/intro.js` | Hand pointers, debug overlays, opening screen |
 
 **Fog.** The live `<video>` is never covered by a copy of itself. A canvas on top
@@ -107,14 +108,21 @@ from the camera does not matter. Drawing starts below 0.30 and stops above 0.46,
 each needing two readings. A fist is rejected because its index finger is folded.
 Adjust the values in `PINCH` in `js/gestures.js`.
 
-**Breath.** Blowing is broadband noise without pitch. The detector compares 14
-frequency bands with the calibrated background and rejects voices (pitched), hiss
-(no low frequencies) and clicks (too short). It also adapts to slow changes.
+**Blowing.** MediaPipe scores the expression (puckered lips, open jaw, smile), and
+the landmarks give the mouth's width relative to the eyes. Both are compared with
+the same face at rest. A shape must be held briefly, so talking does not count,
+and a smile rules out laughing. It sees the shape only: it cannot tell a real
+breath from a pretend one.
 
-**Speed.** Tracking runs off the main thread, one frame at a time, with the face
-checked every second or third frame. The blur works at 72 pixels wide. Fog
-resolution drops if frames run late, and tracking moves from GPU to CPU if the
-GPU stalls. Settings shows the tracking time per frame. Add `?delegate=cpu` to
+**Speed.** Hands run on the GPU and the face on the CPU, each in its own worker, so
+they do not wait for each other. A two-hand model searches the whole picture
+whenever it sees fewer than two hands, so one hand is followed with a one-hand
+model and a second is looked for about once a second. Fog is painted once per
+camera picture, not at the screen's refresh rate, which leaves the GPU free for
+tracking. The blur works at 72 pixels wide. Fog resolution drops if frames run
+late, and tracking moves from GPU to CPU if the GPU stalls. Settings shows
+updates a second and time per frame. On laptops with two graphics chips, setting
+the browser to the faster one, and plugging in, may help. Add `?delegate=cpu` to
 the address to force CPU tracking.
 
 ## Tests
@@ -123,6 +131,6 @@ the address to force CPU tracking.
 npm test
 ```
 
-These cover pinch logic, stroke interpolation, coordinate mapping, breath
-detection on synthetic sounds, plume growth, and water drips. Add `?debug` to the address to
+These cover pinch logic, stroke interpolation, coordinate mapping, blowing
+from synthetic mouth shapes, hand search, the unused sound detector, plume growth, and water drips. Add `?debug` to the address to
 inspect the running app as `fogMirror` in the console.

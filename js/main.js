@@ -5,7 +5,7 @@ import { Drips } from './drips.js';
 import { View } from './view.js';
 import { Tracker } from './tracker.js';
 import { HandTracker } from './gestures.js';
-import { Microphone } from './breath.js';
+import { BlowDetector, readMouth } from './blow.js';
 import { Plume } from './plume.js';
 import { Overlay } from './overlay.js';
 import { paintScene, titleStrokes, writeTitle } from './intro.js';
@@ -23,7 +23,7 @@ fog.drawWater = (ctx, scale, blurred) => drips.draw(ctx, scale, blurred, view.wi
 const overlay = new Overlay($('overlay'));
 const hands = new HandTracker();
 const tracker = new Tracker({ delegate: params.get('delegate')?.toUpperCase() === 'CPU' ? 'CPU' : 'GPU' });
-const mic = new Microphone();
+const blow = new BlowDetector();
 
 const state = {
   mode: 'intro',        // intro | mirror (camera) | scene (no camera)
@@ -58,9 +58,11 @@ function hint(text, ms = 0) {
 const tried = { breath: false, draw: false };
 function coach() {
   if (state.mode === 'intro') return '';
-  if (mic.detector?.calibrating) return 'Learning the background noise. Stay quiet for a moment.';
+  const watching = state.mode === 'mirror' && tracker.faceReady;
+  if (watching && !blow.seesFace) return 'Face the mirror so it can see your mouth';
+  if (watching && blow.calibrating) return 'Learning your face. Relax your mouth for a moment.';
   if (!tried.breath) {
-    return mic.active && state.mode === 'mirror' ? 'Blow gently towards your microphone' : 'Hold “Breathe”, or press B, to fog the mirror';
+    return watching ? 'Purse your lips and blow, or breathe out “haaa”' : 'Hold “Breathe”, or press B, to fog the mirror';
   }
   if (!tried.draw) return tracker.ready ? 'Pinch thumb and index finger to draw, or drag' : 'Drag to draw';
   return '';
@@ -91,7 +93,7 @@ function applyHand(event) {
 
 tracker.onresult = (result) => {
   if (!camera.active || document.hidden) return;
-  const time = performance.now();
+  const { time } = result;
   state.hands = result.hands;
   const events = hands.update(result.hands, {
     time,
@@ -102,19 +104,26 @@ tracker.onresult = (result) => {
   events.forEach(applyHand);
   state.pointers = new Map(events.filter((e) => hands.tracks.some((t) => t.id === e.id)).map((e) => [e.id, e]));
 
-  if (result.face !== undefined) {
-    state.face = result.face;
-    if (result.face) {
-      const at = (i) => view.toScreen(result.face[i]);
-      const span = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-      const upper = at(13), lower = at(14);
-      state.mouth = {
-        x: (upper.x + lower.x) / 2, y: (upper.y + lower.y) / 2, time,
-        // Lips narrow when blowing, so also go by the height of the face.
-        width: Math.max(span(at(61), at(291)), span(at(10), at(152)) * 0.28),
-      };
-    }
-  }
+  tracker.drawing = strokeWaiting = events.some((e) => e.pinching);
+};
+tracker.onface = ({ face, time }) => {
+  if (!camera.active || document.hidden) return;
+  blow.update(face && readMouth(face.points, face.shapes, view.videoWidth / view.videoHeight), time);
+  state.face = face?.points ?? null;
+  if (!face) return;
+  const at = (i) => view.toScreen(face.points[i]);
+  const span = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const upper = at(13), lower = at(14);
+  state.mouth = {
+    x: (upper.x + lower.x) / 2, y: (upper.y + lower.y) / 2, time,
+    // Lips narrow when blowing, so also go by the height of the face.
+    width: Math.max(span(at(61), at(291)), span(at(10), at(152)) * 0.28),
+  };
+};
+tracker.onfaceerror = (error) => {
+  $('status-breath').textContent = 'Unavailable';
+  console.error('Face tracking stopped:', error);
+  hint('The mirror cannot see you blow. Hold “Breathe” instead.', 6000);
 };
 tracker.onerror = (error) => {
   $('status-tracking').textContent = 'Unavailable';
@@ -156,31 +165,27 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) glass.a
 
 // ---- breath ------------------------------------------------------------------
 
-const voicePlume = newPlume(), heldPlume = newPlume();
+const facePlume = newPlume(), heldPlume = newPlume();
 function breathPosition(now) {
   // A blowing face may be missed for a moment; the last position still holds.
   if (state.mouth && now - state.mouth.time < 4000) return state.mouth;
   return { x: view.width / 2, y: view.height * 0.55, width: Math.min(view.width, view.height) * 0.1 };
 }
 
-let wasCalibrating = false;
+let coached = '';
 function stepBreath(now, dt) {
-  const detector = mic.poll(now);
+  blow.step(dt);
   const at = breathPosition(now);
-  const heard = detector && !detector.calibrating ? detector.strength : 0;
-  voicePlume.step(dt, heard, at.x, at.y, at.width, largestPlume());
+  facePlume.step(dt, blow.strength, at.x, at.y, at.width, largestPlume());
   heldPlume.step(dt, state.breatheHeld ? 0.75 : 0, at.x, at.y, at.width, largestPlume());
   for (const drag of drags.values()) {
     drag.plume?.step(dt, 0.8, drag.x, drag.y, Math.max(30, state.brush * 1.6), Math.max(110, state.brush * 4));
   }
-  if (detector?.active || state.breatheHeld) learned('breath');
-  tracker.faceEvery = detector?.active ? 2 : 3;
+  if (blow.active || state.breatheHeld) learned('breath');
 
-  if (wasCalibrating !== Boolean(detector?.calibrating)) {
-    wasCalibrating = Boolean(detector?.calibrating);
-    hint(coach());
-  }
-  const level = !detector ? 0 : detector.calibrating ? detector.calibrationProgress : Math.min(1, detector.level / (detector.threshold * 2));
+  const stage = !tracker.faceReady ? 'off' : !blow.seesFace ? 'no face' : blow.calibrating ? 'learning' : 'ready';
+  if (coached !== stage) { coached = stage; hint(coach()); }
+  const level = blow.calibrating ? blow.calibrationProgress : Math.min(1, blow.level / (blow.threshold * 2));
   if (Math.abs(level - (stepBreath.shown ?? 0)) > 0.01) {
     stepBreath.shown = level;
     $('meter').style.transform = `scaleX(${level.toFixed(3)})`;
@@ -195,29 +200,42 @@ function setHeld(on) {
 // ---- frame loop ----------------------------------------------------------------
 
 let lastTime = performance.now(), lastFrame = -1, sceneShown = false;
+let lastPaint = 0, strokeWaiting = false, reflected = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const dt = now - lastTime;
   lastTime = now;
 
   if (state.mode !== 'intro') stepBreath(now, dt);
+  let fresh = false;
   if (state.mode === 'mirror') {
     if (camera.frame !== lastFrame && camera.active) {
       lastFrame = camera.frame;
       if (video.videoWidth !== view.videoWidth || video.videoHeight !== view.videoHeight) {
         view.setVideo(video.videoWidth, video.videoHeight); // e.g. a phone was rotated
       }
-      fog.reflect(video, video.videoWidth, video.videoHeight, true);
-      tracker.submit(video, now);
+      // Too blurred for the eye to miss every other picture, and it is costly.
+      if (camera.frame - reflected >= 2 || !fog.hasReflection) {
+        reflected = camera.frame;
+        fog.reflect(video, video.videoWidth, video.videoHeight, true);
+      }
+      tracker.submit(video);
+      fresh = true;
     }
   } else if (!sceneShown || !fog.hasReflection) {
     fog.reflect(scene, scene.width, scene.height, false);
     sceneShown = true;
   }
   if (drips.step(dt)) fog.dirty = true;
+  watchSpeed(dt);
+  // Painting the whole screen is the heaviest work for the graphics chip, which
+  // hand tracking needs too. So paint once per camera picture, not at the 120 or
+  // 144 Hz of a fast screen; sooner only when someone is drawing.
+  const pause = drags.size || state.mode !== 'mirror' ? 15 : 40;
+  if (!fresh && !strokeWaiting && now - lastPaint < pause) return;
+  lastPaint = now; strokeWaiting = false;
   fog.render(now);
   overlay.render({ pointers: [...state.pointers.values()], hands: state.hands, face: state.face, mouth: state.mouth, view, brush: state.brush });
-  watchSpeed(dt);
 }
 
 // If frames run late for a while, draw the fog at a lower resolution. The live
@@ -286,29 +304,15 @@ async function start() {
   setMode('mirror');
   evaporate(calm ? 1 : 2200);
   $('status-camera').textContent = `${video.videoWidth} × ${video.videoHeight}`;
+  blow.calibrate();
   startTracking();
-  await startMicrophone();
 }
-
-async function startMicrophone() {
-  $('status-breath').textContent = 'Starting';
-  try {
-    await mic.start();
-    $('calibrate').textContent = 'Recalibrate microphone';
-    hint(coach());
-  } catch (error) {
-    $('status-breath').textContent = error.message;
-    $('calibrate').textContent = 'Try the microphone again';
-    hint(`${error.message}. Hold “Breathe” to fog the mirror instead.`, 7000);
-  }
-}
-mic.onended = () => hint('The microphone was disconnected. Hold “Breathe” instead.', 6000);
 
 let trackingStarted = false;
 async function startTracking() {
   if (trackingStarted) return;
   trackingStarted = true;
-  $('status-tracking').textContent = 'Loading';
+  $('status-tracking').textContent = $('status-breath').textContent = 'Loading';
   try {
     await tracker.load();
     if (tried.breath) hint(coach());
@@ -327,7 +331,7 @@ function startWithoutCamera() {
 
 camera.onended = () => {
   endHandStrokes();
-  mic.stop();
+  blow.calibrate();
   $('status-camera').textContent = $('status-breath').textContent = 'Off';
   setHeld(false); hint('');
   paintScene(scene, innerWidth, innerHeight);
@@ -344,7 +348,7 @@ function release() {
   drags.clear();
   if (document.hidden) endHandStrokes();
 }
-addEventListener('pagehide', () => { camera.stop(); mic.stop(); });
+addEventListener('pagehide', () => { camera.stop(); });
 addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
 // ---- controls ------------------------------------------------------------------
@@ -363,14 +367,13 @@ function slider(id, format, apply) {
 }
 const stepBrush = slider('brush', (v) => `${v * 2} px`, (v) => { state.brush = v; });
 const stepIntensity = slider('intensity', (v) => `${v}%`, (v) => fog.setIntensity(v / 100));
-slider('sensitivity', (v) => `${v}%`, (v) => { mic.sensitivity = v / 100; });
+slider('sensitivity', (v) => `${v}%`, (v) => { blow.sensitivity = v / 100; });
 slider('drips', (v) => (Number(v) ? `${v}%` : 'Off'), (v) => drips.setAmount(v / 100));
 
 function clearGlass() { evaporate(calm ? 1 : 450); }
 
 function recalibrate() {
-  if (state.mode !== 'mirror') return;
-  if (mic.active) mic.calibrate(); else startMicrophone();
+  if (state.mode === 'mirror') blow.calibrate();
 }
 
 function savePhoto() {
@@ -482,11 +485,12 @@ for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) addEven
 setInterval(() => {
   if ($('settings').hidden) return;
   if (tracker.ready) {
-    const { ms, delegate, thread, count } = tracker.stats;
-    $('status-tracking').textContent = count ? `${ms.toFixed(0)} ms, ${delegate.split('/')[0]}${thread === 'main' ? ', main thread' : ''}` : 'Warming up';
+    const { ms, rate, delegate, thread, count } = tracker.stats;
+    $('status-tracking').textContent = count ? `${rate.toFixed(0)} a second, ${ms.toFixed(0)} ms, ${delegate}${thread === 'main' ? ', main thread' : ''}` : 'Warming up';
   }
-  const d = mic.detector;
-  if (d) $('status-breath').textContent = d.calibrating ? 'Calibrating' : d.active ? 'Blowing' : 'Listening';
+  if (tracker.faceReady && state.mode === 'mirror') {
+    $('status-breath').textContent = !blow.seesFace ? 'No face' : blow.calibrating ? 'Learning your face' : blow.active ? 'Blowing' : 'Watching';
+  }
 }, 250);
 
 // ---- go ------------------------------------------------------------------------
@@ -497,4 +501,4 @@ fog.fill();
 const finishTitle = writeTitle(titleStrokes(innerWidth, innerHeight), dryStroke, calm);
 requestAnimationFrame(loop);
 
-if (params.has('debug')) window.fogMirror = { camera, view, fog, drips, tracker, hands, mic, overlay, state };
+if (params.has('debug')) window.fogMirror = { camera, view, fog, drips, tracker, hands, blow, overlay, state };

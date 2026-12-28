@@ -33,7 +33,7 @@ function valueNoise(w, h, cell, random) {
 }
 
 export class FogGlass {
-  constructor(element, { maxPixels = 1920 * 1200 } = {}) {
+  constructor(element, { maxPixels = 1440 * 900 } = {}) {
     this.element = element;
     this.ctx = element.getContext('2d');
     this.maxPixels = maxPixels;
@@ -286,7 +286,7 @@ export class FogGlass {
     if (this.blank && !this.densityDirty) { this.hasReflection = false; return; }
     const { blurA, blurB, up1, up2 } = this;
     const draw = (ctx, src, dx = 0, dy = 0) => ctx.drawImage(src, dx, dy, ctx.canvas.width, ctx.canvas.height);
-    for (const ctx of [blurA, blurB, up1, up2]) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium'; }
+    for (const ctx of [blurA, blurB, up1, up2]) { ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = ctx === up2 ? 'medium' : 'low'; }
 
     // Cover-crop the source exactly as the <video> element does.
     const aspect = this.cssWidth / this.cssHeight;
@@ -299,9 +299,10 @@ export class FogGlass {
     draw(up1, up2.canvas);
     draw(blurA, up1.canvas);
 
-    // Each pass averages five offset copies: weights 1, 1/2, 1/3 ...
+    // Each pass averages five offset copies: weights 1, 1/2, 1/3 ... Offsets of
+    // half a pixel blend neighbours too, so three passes do the work of four.
     let src = blurA, dst = blurB;
-    for (const o of [1, 2, 3, 4]) {
+    for (const o of [1, 2.25, 3.75]) {
       dst.globalAlpha = 1; draw(dst, src.canvas);
       [[-o, -o], [o, -o], [-o, o], [o, o]].forEach(([dx, dy], i) => {
         dst.globalAlpha = 1 / (i + 2); draw(dst, src.canvas, dx, dy);

@@ -6,7 +6,7 @@ behaviour changes.
 
 ## What it is
 
-A webcam mirror you can breathe on. Blowing at the microphone fogs the glass from the mouth; pinching thumb and index
+A webcam mirror you can breathe on. Making a blowing face fogs the glass from the mouth; pinching thumb and index
 finger wipes lines through it to the sharp live picture. Every action also has a mouse, touch or keyboard route, and
 the page works without a camera.
 
@@ -21,7 +21,10 @@ the page works without a camera.
   Do not edit vendored files.
 - **Never cover the live `<video>` with a copy of itself.** The fog canvas sits on top, and wiping makes it transparent.
 - **Keep tracking off the main thread**, one frame at a time, with the existing CPU and main-thread fallbacks.
-- **Keep `BreathDetector`, `gestures.js` and the behaviour in `drips.js` free of browser APIs**, so they can be tested in plain Node.
+- **No microphone.** Blowing is read from the face, and the page headers block the microphone.
+- **Leave the GPU free for the hands.** Do not paint the fog more often than the camera delivers pictures, except while
+  someone is drawing. Measure tracking with the glass fully fogged, not clear.
+- **Keep `blow.js`, `hand-search.js`, `BreathDetector`, `gestures.js` and the behaviour in `drips.js` free of browser APIs**, so they can be tested in plain Node.
 - **Keep it accessible:** labels, keyboard shortcuts, status messages, and the reduced-motion path (`calm` in `main.js`).
 - Never commit certificates or key files.
 - **Log every change** in the handoff log below. **Commit or push only after the owner says yes** to that commit.
@@ -35,7 +38,10 @@ the page works without a camera.
 | Fog appearance, blur, wiping | `js/fog.js` |
 | Water beads, running drops, trails | `js/drips.js` |
 | How a breath spreads | `js/plume.js` |
-| Breath detection and calibration | `js/breath.js` |
+| Blow detection from the face | `js/blow.js` |
+| Which hand model runs, and when | `js/hand-search.js` |
+| Workers, frame timing, GPU or CPU | `js/tracker.js`, `js/tracker-core.js` |
+| Earlier microphone detector (unused) | `js/breath.js` |
 | Pinch thresholds (`PINCH`) and smoothing | `js/gestures.js` |
 | Line smoothness | `js/stroke.js` |
 | Opening scene and written title | `js/intro.js` |
@@ -53,7 +59,7 @@ Needs `localhost` or HTTPS; opening `index.html` directly does not work.
 - Tests (Node only): `npm test`
 - `?debug` exposes the app as `fogMirror` in the console; `?delegate=cpu` forces CPU tracking.
 
-Tests use synthetic data. Breath, pinch and camera changes also need a try with a real camera and microphone; say so
+Tests use synthetic data. Blow, pinch and camera changes also need a try with a real camera; say so
 if that was not done.
 
 ## Design references
@@ -103,3 +109,22 @@ Add one entry after each piece of work: date, files changed, checks actually run
   - Not checked: real camera, microphone, pinch, phones, Safari, a saved photo, and live frame rate (the test page was in
     the background, so the simulation was stepped by hand).
   - Commit retitled "Water drips" at the owner's request, which needed a force push to `main`. App code unchanged.
+- **2026-12-28 · Faster tracking, and blowing seen from the face**, at the owner's request. Committed and pushed to `main` with the
+  owner's permission.
+  - Kept MediaPipe. YOLO was considered but not tested: it would normally be heavier and has no ready blowing output.
+  - Causes of the lag, measured: the app gave up on the GPU during its slow first run and stayed on the CPU; the fog
+    repainted at the screen's refresh rate and starved the GPU; the two-hand model took about twice as long with one hand.
+  - `js/tracker.js`, `tracker-core.js`, `tracker-worker.js`: separate hand (GPU) and face (CPU) workers, warm-up while
+    loading, face first, two-hand model added later. New `js/hand-search.js`.
+  - `js/main.js`, `js/fog.js`: fog painted once per camera picture, reflection every second picture with a shorter blur,
+    and a lower fog resolution limit (1440 x 900).
+  - New `js/blow.js`; `main.js` and `index.html` use it instead of the microphone. Microphone permission removed from
+    `_headers`, `vercel.json` and `scripts/serve.mjs`. `js/breath.js` and its tests are kept but unused.
+  - New tests `blow.test.mjs` (8) and `hand-search.test.mjs` (4). `README.md` updated.
+  - Hand updates a second, headless Edge, looped test video with one hand, Intel UHD, on battery at 18%: clear glass 4.5
+    before, 16.7 after; fully fogged 2.5 before, 10.7 after.
+  - Checks: all 42 unit tests pass. In the same browser a test face with its mouth narrowed by image editing started the
+    fog after 0.4 to 0.8 s and stopped it when relaxed.
+  - The owner tried it with a real camera and said it works.
+  - Not checked separately: the open "haaa", two real hands, phones, Safari. First start took
+    about 14 s before hands were followed, with an empty browser cache on battery.

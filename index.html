@@ -21,24 +21,24 @@
 
   <main id="intro">
     <h1 class="unseen">Fog Mirror</h1>
-    <p id="lead">Breathe on the glass to fog it. Pinch your thumb and index finger to draw, and see yourself through the lines.</p>
+    <p id="lead">Blow at the glass to fog it. Pinch your thumb and index finger to draw, and see yourself through the lines.</p>
     <p id="problem" role="alert" hidden></p>
     <div class="row">
       <button id="start" class="primary" type="button">Start mirror</button>
       <button id="without" class="quiet" type="button">Try without a camera</button>
     </div>
-    <p class="small">Your browser will ask for the camera and microphone. Both are processed on this device; nothing is uploaded or recorded.</p>
+    <p class="small">Your browser will ask for the camera. The picture is processed on this device; nothing is uploaded or recorded.</p>
   </main>
 
   <p id="hint" role="status" aria-live="polite"></p>
 
   <section id="controls" aria-label="Mirror controls">
     <div id="settings" class="glass" role="group" aria-label="Settings" hidden>
-      <label class="slider" for="sensitivity"><span>Breath sensitivity</span><output id="sensitivity-value" for="sensitivity"></output>
+      <label class="slider" for="sensitivity"><span>Blow sensitivity</span><output id="sensitivity-value" for="sensitivity"></output>
         <input id="sensitivity" type="range" min="0" max="100" value="50"></label>
       <label class="slider" for="drips"><span>Water drips</span><output id="drips-value" for="drips"></output>
         <input id="drips" type="range" min="0" max="100" step="5" value="50"></label>
-      <button id="calibrate" class="wide" type="button">Recalibrate microphone</button>
+      <button id="calibrate" class="wide" type="button">Learn my face again</button>
       <label class="switch" for="show-hands"><span>Show hand landmarks</span><input id="show-hands" type="checkbox" role="switch"></label>
       <label class="switch" for="show-face"><span>Show face landmarks</span><input id="show-face" type="checkbox" role="switch"></label>
       <dl id="status">
@@ -58,7 +58,7 @@
           <dt><kbd>F</kbd></dt><dd>Full screen</dd>
           <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Brush size</dd>
           <dt><kbd>−</kbd> <kbd>=</kbd></dt><dd>Fog intensity</dd>
-          <dt><kbd>C</kbd></dt><dd>Recalibrate microphone</dd>
+          <dt><kbd>C</kbd></dt><dd>Learn my face again</dd>
           <dt><kbd>1</kbd> <kbd>2</kbd></dt><dd>Hand, face landmarks</dd>
           <dt><kbd>H</kbd></dt><dd>Hide controls</dd>
           <dt><kbd>?</kbd></dt><dd>Settings</dd>
