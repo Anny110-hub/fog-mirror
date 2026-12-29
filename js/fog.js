@@ -43,11 +43,12 @@ export class FogGlass {
     this.blank = true;
     this.hasReflection = false;
     this.fade = null;
-    this.drawWater = null; // (ctx, scale, blurred scene) paints beads over the fog
+    this.drawWater = null; // (ctx, scale, small sharp scene, its version) paints beads over the fog
 
     // Reflection blur chain, small to large.
     this.blurA = canvas(1, 1); this.blurB = canvas(1, 1);
     this.up1 = canvas(1, 1); this.up2 = canvas(1, 1);
+    this.lens = canvas(1, 1); // the same picture before blurring, seen through water
 
     this.grain = this.#makeGrain();
     this.speckle = this.#makeSpeckle();
@@ -97,7 +98,7 @@ export class FogGlass {
     if (old) this.#carryOver(old, w, h);
 
     const small = 72, tall = Math.max(8, Math.round((small * h) / w));
-    for (const [ctx, k] of [[this.blurA, 1], [this.blurB, 1], [this.up1, 2], [this.up2, 5]]) {
+    for (const [ctx, k] of [[this.blurA, 1], [this.blurB, 1], [this.up1, 2], [this.up2, 5], [this.lens, 5]]) {
       ctx.canvas.width = small * k; ctx.canvas.height = tall * k;
     }
     this.densityDirty = true;
@@ -296,6 +297,7 @@ export class FogGlass {
     if (mirrored) { up2.translate(w, 0); up2.scale(-1, 1); }
     up2.drawImage(source, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, w, h);
     up2.restore();
+    draw(this.lens, up2.canvas);
     draw(up1, up2.canvas);
     draw(blurA, up1.canvas);
 
@@ -322,6 +324,7 @@ export class FogGlass {
     up2.fillStyle = haze;
     up2.fillRect(0, 0, w, h);
     this.hasReflection = true;
+    this.reflections = (this.reflections ?? 0) + 1;
     this.dirty = true;
   }
 
@@ -388,7 +391,7 @@ export class FogGlass {
     ctx.globalCompositeOperation = 'destination-out';
     ctx.drawImage(this.wiped.canvas, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
-    this.drawWater?.(ctx, this.scale, this.up1.canvas); // up1: blurred, without the haze
+    this.drawWater?.(ctx, this.scale, this.lens.canvas, this.reflections);
     this.dirty = false;
     return true;
   }

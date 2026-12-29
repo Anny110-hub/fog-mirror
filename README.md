@@ -33,6 +33,7 @@ If macOS blocks access, check System Settings > Privacy & Security > Camera.
 | --- | --- | --- |
 | Fog the mirror | Purse your lips and blow, or breathe out an open “haaa” | Hold **Breathe** or `B`; Shift-drag or right-drag to fog under the pointer; `G` fogs everything |
 | Draw | Pinch and move; part your fingers to stop | Drag (several fingers at once on touch screens) |
+| Breath size | A blow spreads over most of the glass while it lasts | **Breath size** in Settings, 30% to 150% |
 | Water drips | Draw through fog; heavy drops run down | **Water drips** in Settings, from Off to 100% |
 | Clear | | `R` |
 | Save photo | | `S` |
@@ -89,6 +90,7 @@ Keep the key file private and do not upload it with the site.
 | `js/stroke.js` | Joins samples into smooth, evenly stamped curves |
 | `js/drips.js` | Water: beads under a line, running drops and their trails |
 | `js/tracker*.js` | MediaPipe hand and face landmarkers, each in its own Web Worker |
+| `js/quality.js` | How much fog work a slow laptop is asked to do |
 | `js/hand-search.js` | When to look for a second hand |
 | `js/gestures.js` | Pinch detection, hysteresis, smoothing, two-hand identity |
 | `js/blow.js`, `js/plume.js` | Blowing seen from the face, and how a breath spreads |
@@ -99,9 +101,11 @@ Keep the key file private and do not upload it with the site.
 holds only the fog, and wiping makes that canvas transparent.
 
 **Water.** Fog holds water, and each patch gives it up once. Wiping pushes it along
-and leaves beads under the line. Beads above a certain weight run down, clear a
-trail, and swallow the beads they meet. Breath adds water back. With reduced
-motion switched on, beads form but do not run.
+and leaves beads under the line. Weight grows faster with size than the grip of the
+glass does, so small beads hold and heavy ones run, faster the heavier they are. The
+grip is uneven, so drops hesitate or stop partway. They clear a trail, leave droplets,
+merge with beads they meet and follow trails that are still wet. Breath adds water
+back. With reduced motion switched on, beads form but do not run.
 
 **Pinch.** The thumb-to-index gap is measured relative to the palm, so distance
 from the camera does not matter. Drawing starts below 0.30 and stops above 0.46,
@@ -119,11 +123,30 @@ they do not wait for each other. A two-hand model searches the whole picture
 whenever it sees fewer than two hands, so one hand is followed with a one-hand
 model and a second is looked for about once a second. Fog is painted once per
 camera picture, not at the screen's refresh rate, which leaves the GPU free for
-tracking. The blur works at 72 pixels wide. Fog resolution drops if frames run
-late, and tracking moves from GPU to CPU if the GPU stalls. Settings shows
-updates a second and time per frame. On laptops with two graphics chips, setting
-the browser to the faster one, and plugging in, may help. Add `?delegate=cpu` to
+tracking. The blur works at 72 pixels wide. You see
+the webcam at up to 1080p on a strong graphics chip and 720p on a built-in one
+(`?camera=1080` or `?camera=720` to choose); tracking always gets a 640 px copy.
+Drops are stretched copies of a few prepared ones. If frames or hand tracking run
+late, `js/quality.js` makes fewer reflections, idle paints and looks at the face; it
+never lowers the resolution by itself. `?quality=1` to `?quality=3` (lightest) does.
+Tracking moves from GPU to CPU if the GPU stalls. Settings shows
+updates a second and time per frame. Browsers on laptops with two
+graphics chips usually pick the weaker one: `Start-Fog-Mirror.cmd` (Windows) opens the
+mirror in Chrome or Edge on the stronger one. Plugging in helps too. Add `?delegate=cpu` to
 the address to force CPU tracking.
+
+## Recording examples for training
+
+`/training/record.html` guides one person through about four minutes of short
+prompts: blowing, talking, laughing, pinching, almost pinching and more. It is
+for training small models that could replace the hand-written rules in
+`js/blow.js` and `js/gestures.js`; MediaPipe itself is not retrained, and the
+mirror does not use any trained model yet.
+
+The page saves one file with hand and mouth point positions and expression
+scores. It saves no pictures, sound or names, and uploads nothing. The files
+still describe real people, so ask first and keep them out of Git
+(`.gitignore` blocks them).
 
 ## Tests
 
@@ -132,5 +155,5 @@ npm test
 ```
 
 These cover pinch logic, stroke interpolation, coordinate mapping, blowing
-from synthetic mouth shapes, hand search, the unused sound detector, plume growth, and water drips. Add `?debug` to the address to
+from synthetic mouth shapes, hand search, what recordings keep, the unused sound detector, plume growth, and water drips. Add `?debug` to the address to
 inspect the running app as `fogMirror` in the console.

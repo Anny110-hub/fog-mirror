@@ -133,3 +133,5 @@ kbd { font: inherit; padding: 0 7px; border-radius: 6px; background: rgba(255, 2
 @media (max-width: 1000px) and (max-height: 480px) { #intro { bottom: 14px; } #intro .small { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } #flash.on { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { .glass, #settings, #hint { background: #0c2527; backdrop-filter: none; -webkit-backdrop-filter: none; } }
+/* Slow laptops: blurring what is behind the panels costs time that hand tracking needs. */
+.light .glass, .light #settings, .light #hint { background: rgba(12, 37, 39, .86); backdrop-filter: none; -webkit-backdrop-filter: none; }

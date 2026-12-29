@@ -1,0 +1,3 @@
+# Recordings of people. Never commit them.
+training/data/
+fog-recording-*.json

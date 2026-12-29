@@ -7,6 +7,7 @@ import { Tracker } from './tracker.js';
 import { HandTracker } from './gestures.js';
 import { BlowDetector, readMouth } from './blow.js';
 import { Plume } from './plume.js';
+import { LEVELS, Quality } from './quality.js';
 import { Overlay } from './overlay.js';
 import { paintScene, titleStrokes, writeTitle } from './intro.js';
 
@@ -19,7 +20,7 @@ const camera = new Camera(video);
 const view = new View();
 const fog = new FogGlass($('fog'));
 const drips = new Drips({ skim: (x, y, r) => fog.skim(x, y, r), stamp: (x, y, r) => fog.stamp(x, y, r), still: calm });
-fog.drawWater = (ctx, scale, blurred) => drips.draw(ctx, scale, blurred, view.width, view.height);
+fog.drawWater = (ctx, scale, picture, version) => drips.draw(ctx, scale, picture, view.width, view.height, version);
 const overlay = new Overlay($('overlay'));
 const hands = new HandTracker();
 const tracker = new Tracker({ delegate: params.get('delegate')?.toUpperCase() === 'CPU' ? 'CPU' : 'GPU' });
@@ -32,6 +33,7 @@ const state = {
   hands: [], face: null,
   mouth: null,          // { x, y, width, time }
   breatheHeld: false,
+  breathSize: 1,
 };
 
 const dryStroke = () => new Stroke((x, y, r) => fog.stamp(x, y, r));
@@ -42,7 +44,7 @@ function newStroke() {
 const newPlume = () => new Plume((x, y, r, a) => { fog.breathe(x, y, r, a); drips.feed(x, y, r, a); });
 function refog() { fog.fill(); drips.clear(); }
 function evaporate(ms) { fog.evaporate(ms); drips.dry(ms); }
-const largestPlume = () => Math.min(view.width, view.height) * 0.62;
+const largestPlume = () => Math.hypot(view.width, view.height) * 0.58 * state.breathSize;
 
 // ---- hints -------------------------------------------------------------------
 
@@ -207,15 +209,17 @@ function loop(now) {
   lastTime = now;
 
   if (state.mode !== 'intro') stepBreath(now, dt);
+  watchSpeed(dt);
+  const effort = LEVELS[quality.level];
   let fresh = false;
   if (state.mode === 'mirror') {
-    if (camera.frame !== lastFrame && camera.active) {
+    if (camera.active && (camera.frame !== lastFrame || !fog.hasReflection)) {
       lastFrame = camera.frame;
       if (video.videoWidth !== view.videoWidth || video.videoHeight !== view.videoHeight) {
         view.setVideo(video.videoWidth, video.videoHeight); // e.g. a phone was rotated
       }
       // Too blurred for the eye to miss every other picture, and it is costly.
-      if (camera.frame - reflected >= 2 || !fog.hasReflection) {
+      if (camera.frame - reflected >= effort.reflect || !fog.hasReflection) {
         reflected = camera.frame;
         fog.reflect(video, video.videoWidth, video.videoHeight, true);
       }
@@ -226,31 +230,44 @@ function loop(now) {
     fog.reflect(scene, scene.width, scene.height, false);
     sceneShown = true;
   }
+  // Water is painted with the fog, so none may outlive it and reappear later.
+  if (fog.blank && !fog.densityDirty && drips.beads.length) drips.clear();
   if (drips.step(dt)) fog.dirty = true;
-  watchSpeed(dt);
   // Painting the whole screen is the heaviest work for the graphics chip, which
   // hand tracking needs too. So paint once per camera picture, not at the 120 or
   // 144 Hz of a fast screen; sooner only when someone is drawing.
-  const pause = drags.size || state.mode !== 'mirror' ? 15 : 40;
-  if (!fresh && !strokeWaiting && now - lastPaint < pause) return;
+  const drawing = drags.size || strokeWaiting, since = now - lastPaint;
+  const running = drips.running; // moving water looks jerky below about 25 paints a second
+  const pause = drags.size || state.mode !== 'mirror' ? 15 : running ? effort.run : 40;
+  if (!drawing && !running && since < effort.paint && fog.hasReflection && !fog.blank) return;
+  // A drawing hand moves the line only when a new reading arrives, so wait for that.
+  if (tracker.drawing && !drawing && since < 45) return;
+  if ((!fresh || running) && !strokeWaiting && since < pause) return;
   lastPaint = now; strokeWaiting = false;
   fog.render(now);
   overlay.render({ pointers: [...state.pointers.values()], hands: state.hands, face: state.face, mouth: state.mouth, view, brush: state.brush });
 }
 
-// If frames run late for a while, draw the fog at a lower resolution. The live
-// video underneath is unaffected.
-const pace = { sum: 0, count: 0 };
+// If frames or hands run late, spend less where nobody can see it: fewer new
+// reflections, idle paints and looks at the face. The picture itself never gets worse
+// on its own. ?quality=0 to 3 fixes the level, and then also lowers the fog resolution.
+const quality = new Quality(), pace = { sum: 0, count: 0 };
+const fixed = params.has('quality') ? Math.min(LEVELS.length - 1, Math.max(0, Number(params.get('quality')) || 0)) : null;
+function setQuality(level) {
+  quality.level = level;
+  tracker.faceEvery = LEVELS[level].face;
+  if (fixed === null) return;
+  fog.maxPixels = LEVELS[level].pixels;
+  document.body.classList.toggle('light', level > 0); // blurred panels are costly over video
+}
 function watchSpeed(dt) {
-  if (document.hidden || dt > 250 || fog.blank) return;
+  const loading = state.mode === 'mirror' && trackingStarted && !(tracker.stats.count > 30);
+  if (fixed !== null || document.hidden || dt > 1000 || fog.blank || loading) { pace.sum = pace.count = 0; return; }
   pace.sum += dt; pace.count++;
-  if (pace.count < 120) return;
+  if (pace.sum < 2500) return;
   const average = pace.sum / pace.count;
   pace.sum = pace.count = 0;
-  if (average > 26 && fog.maxPixels > 500_000) {
-    fog.maxPixels *= 0.6;
-    layout();
-  }
+  if (quality.report(average, state.mode === 'mirror' ? tracker.stats.ms : 0)) setQuality(quality.level);
 }
 
 function layout() {
@@ -368,6 +385,7 @@ function slider(id, format, apply) {
 const stepBrush = slider('brush', (v) => `${v * 2} px`, (v) => { state.brush = v; });
 const stepIntensity = slider('intensity', (v) => `${v}%`, (v) => fog.setIntensity(v / 100));
 slider('sensitivity', (v) => `${v}%`, (v) => { blow.sensitivity = v / 100; });
+slider('breath-size', (v) => `${v}%`, (v) => { state.breathSize = v / 100; });
 slider('drips', (v) => (Number(v) ? `${v}%` : 'Off'), (v) => drips.setAmount(v / 100));
 
 function clearGlass() { evaporate(calm ? 1 : 450); }
@@ -496,9 +514,10 @@ setInterval(() => {
 // ---- go ------------------------------------------------------------------------
 
 paintScene(scene, innerWidth, innerHeight);
+setQuality(fixed ?? 0);
 layout();
 fog.fill();
 const finishTitle = writeTitle(titleStrokes(innerWidth, innerHeight), dryStroke, calm);
 requestAnimationFrame(loop);
 
-if (params.has('debug')) window.fogMirror = { camera, view, fog, drips, tracker, hands, blow, overlay, state };
+if (params.has('debug')) window.fogMirror = { camera, view, fog, drips, tracker, hands, blow, overlay, state, quality };

@@ -31,7 +31,7 @@ export function indexReach(points, aspect) {
 
 /** One Euro filter: steady when slow, responsive when fast. (Casiez et al., 2012) */
 export class OneEuro {
-  constructor({ minCutoff = 1.4, beta = 0.012, derivativeCutoff = 1 } = {}) {
+  constructor({ minCutoff = 2, beta = 0.03, derivativeCutoff = 1 } = {}) {
     Object.assign(this, { minCutoff, beta, derivativeCutoff });
     this.value = null; this.slope = 0; this.time = 0;
   }

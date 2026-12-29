@@ -94,3 +94,45 @@ test('the number of beads is limited', () => {
   for (let y = 20; y < 780; y += 14) draw(drips, [10, y], [590, y], 6);
   assert.ok(drips.beads.length <= 240);
 });
+
+test('beads that touch merge and keep their water', () => {
+  const wet = glass({ still: true, amount: 1 });
+  draw(wet.drips, [100, 200], [500, 200]);
+  const [a, b] = wet.drips.beads, before = a.r ** 3 + b.r ** 3;
+  Object.assign(a, { x: 300, y: 300 }); Object.assign(b, { x: 300, y: 300 + (a.r + b.r) * 0.5 });
+  wet.drips.beads = [a, b];
+  wet.drips.feed(300, 300, 1, 0);
+  assert.equal(wet.drips.beads.length, 1);
+  assert.ok(Math.abs(total(wet.drips) - before) < 0.01);
+});
+
+test('two running drops that meet leave one drop, not none', () => {
+  const { drips } = glass({ foggy: true, amount: 1 });
+  draw(drips, [300, 100], [300, 160]);
+  const [seed] = drips.beads;
+  drips.beads = [{ ...seed, x: 300, y: 300, r: 7, speed: 120 }, { ...seed, x: 300, y: 306, r: 7, speed: 120 }];
+  drips.step(16);
+  assert.equal(drips.beads.filter((b) => b.r > 5).length, 1);
+  assert.ok(drips.beads[0].r > 8.5);
+});
+
+test('a heavier drop runs faster', () => {
+  const reach = (r) => {
+    const { drips } = glass();
+    draw(drips, [300, 40], [300, 60]);
+    drips.beads = [{ ...drips.beads[0], x: 300, y: 100, r, speed: 0 }];
+    run(drips, 0.6);
+    return Math.max(...drips.beads.map((b) => b.y));
+  };
+  assert.ok(reach(9) > reach(6.5) + 20);
+});
+
+test('clearing the mirror also dries drops that are still running', () => {
+  const { drips } = glass({ amount: 1 });
+  draw(drips, [100, 200], [500, 200]);
+  run(drips, 0.5);
+  assert.ok(drips.beads.some((b) => b.speed));
+  drips.dry(450);
+  run(drips, 0.6);
+  assert.equal(drips.beads.length, 0);
+});

@@ -23,22 +23,28 @@ the page works without a camera.
 - **Keep tracking off the main thread**, one frame at a time, with the existing CPU and main-thread fallbacks.
 - **No microphone.** Blowing is read from the face, and the page headers block the microphone.
 - **Leave the GPU free for the hands.** Do not paint the fog more often than the camera delivers pictures, except while
-  someone is drawing. Measure tracking with the glass fully fogged, not clear.
-- **Keep `blow.js`, `hand-search.js`, `BreathDetector`, `gestures.js` and the behaviour in `drips.js` free of browser APIs**, so they can be tested in plain Node.
+  someone is drawing or drops are running (then at most about 35 a second). Measure tracking with the glass fully fogged, not clear.
+- **Keep `blow.js`, `hand-search.js`, `quality.js`, `BreathDetector`, `gestures.js` and the behaviour in `drips.js` free of browser APIs**, so they can be tested in plain Node.
+- **No visible quality drops by themselves.** The owner dislikes them. Make the work cheaper instead, and never cut out or
+  clip shapes per drop: that starved the hands on built-in graphics.
 - **Keep it accessible:** labels, keyboard shortcuts, status messages, and the reduced-motion path (`calm` in `main.js`).
 - Never commit certificates or key files.
+- **Never commit recordings of people.** They hold points and scores only, never pictures. Record only people who agree.
+  Split training and test data by participant code, never by frame, and compare with the current rules before replacing them.
 - **Log every change** in the handoff log below. **Commit or push only after the owner says yes** to that commit.
 
 ## Where to change things
 
 | To change | Look in |
 | --- | --- |
+| Recording examples for training | `training/` (`session.js` has the steps and what is saved) |
 | Page structure, control labels | `index.html` |
 | Look of the page and controls | `css/style.css` |
 | Fog appearance, blur, wiping | `js/fog.js` |
 | Water beads, running drops, trails | `js/drips.js` |
 | How a breath spreads | `js/plume.js` |
 | Blow detection from the face | `js/blow.js` |
+| Quality steps for slow laptops | `js/quality.js` |
 | Which hand model runs, and when | `js/hand-search.js` |
 | Workers, frame timing, GPU or CPU | `js/tracker.js`, `js/tracker-core.js` |
 | Earlier microphone detector (unused) | `js/breath.js` |
@@ -55,6 +61,7 @@ A new or changed shortcut must also be updated in the settings panel in `index.h
 Needs `localhost` or HTTPS; opening `index.html` directly does not work.
 
 - Node 20+: `npm start`, then http://localhost:8080
+- Windows: `Start-Fog-Mirror.cmd` starts the server if needed and opens the mirror on the stronger graphics chip.
 - Python 3: `python -m http.server 8080 --bind 127.0.0.1`
 - Tests (Node only): `npm test`
 - `?debug` exposes the app as `fogMirror` in the console; `?delegate=cpu` forces CPU tracking.
@@ -128,3 +135,45 @@ Add one entry after each piece of work: date, files changed, checks actually run
   - The owner tried it with a real camera and said it works.
   - Not checked separately: the open "haaa", two real hands, phones, Safari. First start took
     about 14 s before hands were followed, with an empty browser cache on battery.
+- **2026-12-29 · Recording page for training data**, at the owner's request. Committed and pushed to `main` with the owner's permission.
+  - Plan agreed with the owner: keep MediaPipe as it is and train two small models on its output, for blowing and
+    pinching. Switch only if they make fewer mistakes than today's rules on people they were not trained on.
+  - New `training/record.html`, `record.css`, `record.js`, `session.js` and `tests/unit/session.test.mjs` (6 tests), and a
+    `.gitignore` for recordings. `README.md` updated. The mirror's own code is unchanged.
+  - 26 steps, just under four minutes. Saves 47 mouth and reference points, 52 expression scores, and 21 hand points.
+  - Checks: all 48 unit tests pass. In headless Edge with a looped test video at 5x speed: camera, tracking, pause, all
+    steps and the summary ran without errors. Short steps kept too few examples at that speed, as expected.
+  - Not checked: a real person at normal speed, the saved file from a click, phones. No recordings exist and nothing has
+    been trained. Accuracy of the current rules has not been measured either.
+- **2026-12-30 · Realistic water drops, and lighter on slow laptops**, at the owner's request. Committed and pushed to `main` with the owner's permission.
+  - `js/drips.js` rewritten: weight against uneven grip and drag, drops that merge with their momentum, wobble, stop partway,
+    follow wet trails and leave droplets; water seeps into a bead so runs start at different times; teardrop shape.
+  - Bugs fixed: a drop swallowed by another still acted in that frame, so both could vanish; droplets left while clearing
+    never dried; beads could survive unseen on clear glass and reappear; turning drips off mid-stroke still left a bead.
+  - `js/fog.js`: keeps a small sharp picture (360 px wide) for the view through a drop.
+  - New `js/quality.js` (4 levels, `?quality=0` to `3`), used by `main.js`, `tracker.js` and `css/style.css`. It also reacts to slow
+    hand tracking; before, only slow page frames counted and only fog resolution changed.
+  - New tests: 4 for drips, 5 for quality. `README.md` updated.
+  - Checks: all 57 unit tests pass. Headless Edge, plugged in, fake camera without a hand: no errors, 144 frames a second,
+    hand search 17 to 20 ms, 24 to 29 fog paints a second while drops run. With frames slowed on purpose it went from level 0 to 2
+    in about 6 s and stayed there. Drops checked in screenshots without a camera.
+  - Not checked: a laptop that is really slow, a real camera, phones, Safari. Levels 0 and 3 gave the same hand speed on this
+    laptop, so how much the lighter levels help elsewhere is unknown.
+- **2026-12-30 · Lag fixed**, after the owner compared it with a smoother project of theirs. Committed and pushed to `main` with the owner's permission.
+  - Causes: the browser used the built-in Intel chip, not the RTX 3050; the new drops were each clipped (50 of them doubled the time to
+    paint the fog); the fog was painted more often than needed while a hand draws; the pointer smoothing added delay.
+  - New `Start-Fog-Mirror.cmd` (stronger chip, own browser profile in `%USERPROFILE%\.fog-mirror-browser`).
+  - `js/drips.js`: drops are copies from a small prepared sheet. `js/main.js`, `js/fog.js`: fewer paints and reflections.
+  - `js/quality.js`, `main.js`: the automatic resolution drop, old and new, is gone. This replaces the entry above.
+  - `js/camera.js`: up to 1080p on a strong chip, 720p on built-in graphics as before. Tracking still gets 640 px.
+  - `js/gestures.js`: One Euro filter 1.4/0.012 to 2/0.03. By calculation about 21 to 9 ms delay at 500 px a second.
+  - Tried and dropped: a separate small camera track, and `VideoFrame`; neither helped.
+  - Hand updates a second, hidden Chrome 1920x1080, plugged in, moving cut-out hand drawing on full fog, 30 fps clip:
+    Intel, 720p: committed version 13 and 19, new version 29 and 29 (delay 52 to 59 ms, now 30 to 31). First try at the drops, without
+    quality steps: under 2. RTX, 1080p: 30, delay 12 ms. Intel with a 1080p source: 11 to 17, partly the test clip's own cost.
+  - All 57 unit tests pass. Not checked: a real camera and hand, other laptops, battery, phones, Safari.
+- **2026-12-30 · Bigger blow**, at the owner's request. Committed and pushed to `main` with the owner's permission.
+  - `js/plume.js`: grows about twice as fast, up to 11 mouth widths (was 6.5), denser. `js/main.js`: the limit now follows the whole screen.
+    New "Breath size" slider in Settings (`index.html`), 30% to 150%.
+  - Live timings from the owner's real webcam and hand on the RTX, before this change: 720p camera at 28 to 30 a second, hands 27 to 29 a
+    second with 11 to 14 ms delay, two single hitches of 0.15 and 0.18 s. The owner then said they love it.

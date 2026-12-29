@@ -1,6 +1,5 @@
 const LONG_SIDE = 640; // the models work on 192-256 px crops; more is wasted copying
 const IDLE = 100;      // ms between looks for a hand while none is in view
-const FACE = 80;       // ms between looks at the face
 const STALLED = 10000; // ms without an answer before giving up on the GPU
 
 /** One landmarker in its own worker. Works on one frame at a time. */
@@ -64,6 +63,7 @@ export class Tracker {
     this.delegate = delegate;
     this.ready = false;      // hands
     this.faceReady = false;
+    this.faceEvery = 80;     // ms between looks at the face
     this.drawing = false;    // set by the page while a hand is pinching
     this.stats = { ms: 0, rate: 0, count: 0, delegate: '', thread: '' };
     this.recent = [];
@@ -135,7 +135,7 @@ export class Tracker {
   /** Call for each new camera frame. Returns at once. */
   submit(video) {
     const now = performance.now();
-    if (this.face?.ready && !this.face.busy && now - this.lastFace >= FACE) {
+    if (this.face?.ready && !this.face.busy && now - this.lastFace >= this.faceEvery) {
       this.lastFace = now;
       this.face.send(video);
     }

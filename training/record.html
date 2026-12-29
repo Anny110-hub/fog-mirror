@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fog Mirror: record examples</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../css/style.css">
+  <link rel="stylesheet" href="record.css">
+  <script type="module" src="record.js"></script>
+</head>
+<body data-stage="setup">
+  <video id="video" muted playsinline autoplay aria-label="Mirrored live camera view"></video>
+  <canvas id="overlay" aria-hidden="true"></canvas>
+
+  <main id="setup" class="sheet">
+    <h1>Record examples</h1>
+    <p>Follow about four minutes of short prompts. They teach the mirror what blowing and pinching look like on different people.</p>
+    <ul>
+      <li><b>Saved:</b> positions of points on your hand and around your mouth, and scores for facial expressions.</li>
+      <li><b>Not saved:</b> photos, video, sound or your name.</li>
+      <li>Nothing is uploaded. At the end you get one file on this computer, and you can discard it instead.</li>
+    </ul>
+    <label class="field" for="code"><span>Participant code</span>
+      <input id="code" type="text" maxlength="12" autocomplete="off" spellcheck="false" aria-describedby="code-help"></label>
+    <p id="code-help" class="note">Not a name. Use the same code if this person records again.</p>
+    <label class="field" for="light"><span>Light in the room</span>
+      <select id="light"><option value="bright">Bright</option><option value="normal" selected>Normal</option><option value="dim">Dim</option></select></label>
+    <label class="tick" for="glasses"><input id="glasses" type="checkbox"><span>Wearing glasses</span></label>
+    <label class="tick" for="agree"><input id="agree" type="checkbox"><span>The person being recorded agrees to this and knows they can stop at any time.</span></label>
+    <p id="problem" role="alert" hidden></p>
+    <button id="begin" class="primary" type="button" disabled>Start camera</button>
+  </main>
+
+  <section id="prompt" class="glass" aria-live="polite">
+    <p id="count"></p>
+    <h2 id="title"></h2>
+    <p id="detail"></p>
+    <div id="bar"><i></i></div>
+    <p id="phase"></p>
+  </section>
+  <div id="buttons" class="glass">
+    <button id="pause" type="button">Pause</button>
+    <button id="redo" type="button">Redo last</button>
+    <button id="skip" type="button">Skip</button>
+    <button id="stop" type="button">Finish early</button>
+  </div>
+
+  <section id="finish" class="sheet" aria-live="polite">
+    <h1 id="finish-title" tabindex="-1">All done</h1>
+    <p id="finish-text"></p>
+    <dl id="totals"></dl>
+    <p class="note">Keep the file private, and do not put it on GitHub.</p>
+    <div class="row">
+      <button id="save" class="primary" type="button">Save file</button>
+      <button id="discard" class="quiet" type="button">Discard</button>
+    </div>
+  </section>
+  <noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

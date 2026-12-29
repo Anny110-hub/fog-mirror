@@ -19,8 +19,9 @@ export class Plume {
     const follow = 1 - Math.exp(-s / 0.12);
     this.x += (x - this.x) * follow;
     this.y += (y - this.y) * follow;
-    const largest = Math.min(limit, mouthWidth * 6.5);
-    this.radius += Math.max(0, largest - this.radius) * (1 - Math.exp(-s * strength * 0.75));
-    this.deposit(this.x, this.y, this.radius, 1 - Math.exp(-s * strength * 2.6));
+    // Someone further away has a smaller mouth on screen, but still fogs a good part.
+    const largest = Math.min(limit, Math.max(mouthWidth * 11, limit * 0.55));
+    this.radius += Math.max(0, largest - this.radius) * (1 - Math.exp(-s * strength * 1.4));
+    this.deposit(this.x, this.y, this.radius, 1 - Math.exp(-s * strength * 3.4));
   }
 }
